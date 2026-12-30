@@ -1,0 +1,80 @@
+# Builds PDFReader.exe from the public source (ggekkos/pdf_reader) and publishes it as a release here.
+# Run it from the Actions tab: "Build and release" -> Run workflow.
+name: Build and release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (e.g. 0.1.0); the release tag will be v<version>"
+        required: true
+      ref:
+        description: "Branch, tag or commit of ggekkos/pdf_reader to build"
+        required: true
+        default: main
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@v4
+        with:
+          repository: ggekkos/pdf_reader
+          ref: ${{ inputs.ref }}
+          path: src
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        working-directory: src
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" pyinstaller
+
+      - name: Test
+        working-directory: src
+        run: pytest
+
+      - name: Build
+        working-directory: src
+        run: pyinstaller --noconfirm pdf-reader.spec
+
+      - name: Checksums and notes
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir out
+          cp src/dist/PDFReader.exe out/
+          cd out
+          sha256sum PDFReader.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          commit=$(git -C ../src rev-parse HEAD)
+          size=$(du -m PDFReader.exe | cut -f1)
+          cat > ../notes.md <<EOF
+          **Baixe o \`PDFReader.exe\` (~${size} MB) e abra: não precisa instalar. / Download \`PDFReader.exe\` (~${size} MB) and open it: no installation needed.**
+
+          Compilado do código-fonte / Built from source: [ggekkos/pdf_reader@${commit:0:7}](https://github.com/ggekkos/pdf_reader/tree/${commit}) (GPL-3.0).
+
+          **Conferir o download / Verify the download** (\`SHA256SUMS.txt\`):
+          - PowerShell: \`Get-FileHash .\\PDFReader.exe\` e compare com a linha do arquivo / and compare with the file's line.
+
+          O \`.exe\` não tem assinatura digital: baixe só desta página. / The \`.exe\` isn't digitally signed: only download from this page.
+          EOF
+
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "v${VERSION}" out/PDFReader.exe out/SHA256SUMS.txt \
+            --repo "${{ github.repository }}" \
+            --title "PDF Reader v${VERSION}" \
+            --notes-file notes.md
